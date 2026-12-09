@@ -20,6 +20,7 @@ from . import dali_ns, dali_lib_ns, CONF_DALI_BUS, DaliBusComponent
 CONF_FADE_TIME = 'fade_time'
 CONF_FADE_RATE = 'fade_rate'
 CONF_BRIGHTNESS_CURVE = 'brightness_curve'
+CONF_NATIVE_FADE = 'native_fade'
 DEPENDENCIES = ['dali']
 
 DaliLight = dali_ns.class_('DaliLight', light.LightOutput)
@@ -113,6 +114,7 @@ CONFIG_SCHEMA = light.LIGHT_SCHEMA.extend({
 
     cv.Optional(CONF_FADE_TIME): validate_fade_time, # TimePeriod (ms, s, m)
     cv.Optional(CONF_FADE_RATE): validate_fade_rate, # Rate (steps/second)
+    cv.Optional(CONF_NATIVE_FADE, default=False): cv.boolean,
 
     # cv.Optional(
     #     CONF_DEFAULT_TRANSITION_LENGTH, default="1s"
@@ -143,3 +145,5 @@ async def to_code(config):
         cg.add(var.set_fade_time(config[CONF_FADE_TIME]))
     if CONF_FADE_RATE in config:
         cg.add(var.set_fade_rate(config[CONF_FADE_RATE]))
+
+    cg.add(var.set_native_fade(config[CONF_NATIVE_FADE]))

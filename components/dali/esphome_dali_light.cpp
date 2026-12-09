@@ -2,6 +2,9 @@
 #include <esphome.h>
 #include "esphome_dali_light.h"
 #include "esphome/core/log.h"
+#include "esphome/core/version.h"
+#include "esphome/components/light/transformers.h"
+#include "native_fade.h"
 
 using namespace esphome;
 using namespace dali;
@@ -17,6 +20,31 @@ static const char *const TAG = "dali.light";
 // calls setup_state() then invokes the callback in the same frame.
 static DaliLight* s_setup_instance = nullptr;
 
+namespace {
+class DaliNativeTransition : public LightTransitionTransformer {
+ public:
+    DaliNativeTransition(DaliLight *output, LightState *state) : output_(output), state_(state) {}
+    ~DaliNativeTransition() override { output_->end_native_transition(); }
+
+    void start() override {
+        LightTransitionTransformer::start();
+        this->length_ = output_->start_native_transition(state_, this->target_values_, this->length_);
+    }
+
+    optional<LightColorValues> apply() override {
+        auto values = LightTransitionTransformer::apply();
+        if (values.has_value()) {
+            state_->current_values = *values;
+        }
+        return {};
+    }
+
+ private:
+    DaliLight *output_;
+    LightState *state_;
+};
+}
+
 void DaliLight::initial_state_trampoline(LightStateRTCState &s) {
     if (s_setup_instance) {
         if (s_setup_instance->initial_has_brightness_) {
@@ -29,6 +57,7 @@ void DaliLight::initial_state_trampoline(LightStateRTCState &s) {
 }
 
 void dali::DaliLight::setup_state(light::LightState *state) {
+    this->state_ = state;
     // Initialization code for DaliLight
 
     // Exclude broadcast and group addresses
@@ -81,11 +110,11 @@ void dali::DaliLight::setup_state(light::LightState *state) {
 
             if (this->fade_rate_.has_value()) {
                 ESP_LOGD(TAG, "Setting fade rate: %d", this->fade_rate_.value());
-                bus->dali.lamp.setFadeRate(0, this->fade_rate_.value());
+                bus->dali.lamp.setFadeRate(address_, this->fade_rate_.value());
             }
             if (this->fade_time_.has_value()) {
                 ESP_LOGD(TAG, "Setting fade time: %d", this->fade_time_.value());
-                bus->dali.lamp.setFadeTime(0, this->fade_time_.value());
+                bus->dali.lamp.setFadeTime(address_, this->fade_time_.value());
             }
 
             // bus->dali.lamp.setMinLevel(address_, 1);
@@ -112,8 +141,12 @@ void dali::DaliLight::setup_state(light::LightState *state) {
                 }
             }
 
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 10, 0)
+            ESP_LOGD(TAG, "Using ESPHome configured restore state");
+#else
             s_setup_instance = this;
             state->set_initial_state(initial_state_trampoline);
+#endif
         }
         else {
             ESP_LOGW(TAG, "DALI device at addr %.2x not found!", address_);
@@ -135,6 +168,30 @@ void dali::DaliLight::setup_state(light::LightState *state) {
     //         ESP_LOGD(TAG, "Override: disable color temperature support");
     //     }
     // }
+}
+
+std::unique_ptr<light::LightTransformer> DaliLight::create_default_transition() {
+    if (this->native_fade_ && this->state_ != nullptr) {
+        return std::unique_ptr<light::LightTransformer>(new DaliNativeTransition(this, this->state_));
+    }
+    return light::LightOutput::create_default_transition();
+}
+
+uint32_t DaliLight::start_native_transition(light::LightState *state, const light::LightColorValues &target, uint32_t length) {
+    auto fade = nearest_native_fade_time(length);
+    if (length > fade.milliseconds && fade.code == 15) {
+        ESP_LOGW(TAG, "Requested transition %u ms exceeds DALI fade time; using 90.5 s", (unsigned) length);
+    }
+    ESP_LOGD(TAG, "DALI[%d] native fade %u ms (requested %u ms)", address_, (unsigned) fade.milliseconds, (unsigned) length);
+    bus->dali.lamp.setFadeTime(address_, fade.code);
+    auto current = state->current_values;
+    state->current_values = target;
+    this->native_transition_active_ = true;
+    this->writing_native_target_ = true;
+    this->write_state(state);
+    this->writing_native_target_ = false;
+    state->current_values = current;
+    return fade.milliseconds;
 }
 
 light::LightTraits dali::DaliLight::get_traits() {
@@ -183,7 +240,12 @@ void dali::DaliLight::write_state(light::LightState *state) {
     float brightness;
     float color_temperature;
 
-    static uint16_t last_temperature = 0;
+    if (this->native_transition_active_ && !this->writing_native_target_) {
+        return;
+    }
+    if (this->native_fade_ && !this->writing_native_target_) {
+        bus->dali.lamp.setFadeTime(address_, 0);
+    }
 
     state->current_values_as_binary(&on);
     if (!on) {
@@ -203,8 +265,8 @@ void dali::DaliLight::write_state(light::LightState *state) {
         uint16_t dali_color_temperature = static_cast<uint16_t>(color_temperature_mired);
 
         // Only update if temperature has changed, to allow faster brightness changes
-        if (dali_color_temperature != last_temperature) {
-            last_temperature = dali_color_temperature;
+        if (dali_color_temperature != last_temperature_) {
+            last_temperature_ = dali_color_temperature;
 
             ESP_LOGD(TAG, "DALI[%d] Tc=%d", address_, dali_color_temperature);
 

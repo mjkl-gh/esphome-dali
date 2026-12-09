@@ -34,6 +34,7 @@ class DaliLight : public light::LightOutput, public Component {
     { }
 
     light::LightTraits get_traits() override;
+    std::unique_ptr<light::LightTransformer> create_default_transition() override;
 
     void setup_state(light::LightState *state) override;
     void write_state(light::LightState *state) override;
@@ -56,6 +57,10 @@ class DaliLight : public light::LightOutput, public Component {
 
     void set_fade_time(uint16_t fade_time) { fade_time_ = fade_time; }
     void set_fade_rate(uint16_t fade_rate) { fade_rate_ = fade_rate; }
+    void set_native_fade(bool enabled) { native_fade_ = enabled; }
+
+    uint32_t start_native_transition(light::LightState *state, const light::LightColorValues &target, uint32_t length);
+    void end_native_transition() { native_transition_active_ = false; }
 
     // NOTE: Must have a lower priority number than the DALI bus component
     float get_setup_priority() const override { return setup_priority::DATA; }
@@ -70,6 +75,11 @@ class DaliLight : public light::LightOutput, public Component {
     uint8_t address_;
     optional<uint16_t> fade_time_;
     optional<uint16_t> fade_rate_;
+    bool native_fade_{false};
+    bool writing_native_target_{false};
+    bool native_transition_active_{false};
+    light::LightState *state_{nullptr};
+    uint16_t last_temperature_{0};
 
     float cold_white_temperature_;
     float warm_white_temperature_;

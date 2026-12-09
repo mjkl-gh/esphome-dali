@@ -65,7 +65,36 @@ light:
   # Update the fade time/rate on the device
   fade_time: 1s
   fade_rate: 44724  # steps/second
+
+  # Optional: let the gear perform Home Assistant transitions
+  native_fade: true
 ```
+
+### Native DALI transitions
+
+This mode is experimental and has not yet been verified on physical DALI gear.
+
+`native_fade` defaults to `false`. When enabled, the requested ESPHome or Home
+Assistant transition is rounded to the closest standard DALI fade time. The
+controller programs the gear's fade time and sends the target level instead
+of streaming intermediate brightness values. Positive requests shorter than
+0.707 seconds use 0.707 seconds; requests above 90.5 seconds use 90.5 seconds
+and log a warning. A zero-length transition sets fade time to zero; gear with
+an extended fade time configured may behave differently.
+
+Set `native_fade: true` under each explicitly configured `light:` to opt it in;
+automatically discovered lights retain the existing transition behavior.
+On ESPHome 2026.11, automatic discovery may not expose all lights because
+ESPHome allocates entity slots at compile time. Configure each gear explicitly
+until dynamic discovery is verified.
+
+The setting is written to the addressed gear (or group) and may persist and
+affect other controllers. DALI
+uses DTR0 across the bus, so another controller writing DTR0 concurrently can
+interfere. Driver support, write endurance, fade timing and CCT behavior should
+be verified with the gear manufacturer; native fade does not eliminate GPIO
+bit-banging for DALI frames. ESPHome's reported intermediate values are
+estimates, not measurements from the gear.
 
 ## Future Work:
 

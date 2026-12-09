@@ -3,6 +3,7 @@
 #include "esphome_dali.h"
 #include "esphome_dali_light.h"
 #include "port.h"
+#include "esphome/core/version.h"
 
 //static const char *const TAG = "dali";
 static const bool DEBUG_LOG_RXTX = false; // NOTE: Will probably trigger WDT
@@ -184,8 +185,10 @@ void DaliBusComponent::create_light_component(short_addr_t short_addr, uint32_t 
     App.register_light(light_state);
     static_cast<AppRegistrationAccessor&>(App).register_component_(light_state);
 
+#if ESPHOME_VERSION_CODE < VERSION_CODE(2026, 10, 0)
     light_state->set_restore_mode(light::LIGHT_RESTORE_DEFAULT_ON);
     light_state->add_effects({});
+#endif
 
     // Initialize the DaliLight with the LightState:
     // queries device capabilities (min/max level, color temperature support)
